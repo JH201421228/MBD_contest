@@ -1,0 +1,201 @@
+openapi: 3.0.3
+info:
+  title: EchoMI Assist API
+  version: 0.1.0
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+paths:
+  /auth/login:
+    post:
+      security: []
+      summary: Login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LoginRequest'}
+      responses:
+        '200': {description: OK}
+  /cases:
+    post:
+      summary: Create case
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CaseCreate'}
+      responses:
+        '201': {description: Created}
+    get:
+      summary: List cases
+      responses:
+        '200': {description: OK}
+  /cases/{case_id}:
+    get:
+      summary: Get case
+      parameters: [{$ref: '#/components/parameters/CaseId'}]
+      responses:
+        '200': {description: OK}
+    delete:
+      summary: Soft delete case
+      parameters: [{$ref: '#/components/parameters/CaseId'}]
+      responses:
+        '204': {description: Deleted}
+  /cases/{case_id}/videos/upload-url:
+    post:
+      summary: Create presigned upload URL
+      parameters: [{$ref: '#/components/parameters/CaseId'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UploadUrlRequest'}
+      responses:
+        '200': {description: OK}
+  /cases/{case_id}/videos/complete:
+    post:
+      summary: Complete upload
+      parameters: [{$ref: '#/components/parameters/CaseId'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UploadCompleteRequest'}
+      responses:
+        '202': {description: Accepted}
+  /cases/{case_id}/quality-checks:
+    post:
+      summary: Start quality check
+      parameters: [{$ref: '#/components/parameters/CaseId'}]
+      responses:
+        '202': {description: Accepted}
+  /quality-checks/{id}:
+    get:
+      summary: Get quality check
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200': {description: OK}
+  /cases/{case_id}/segmentations:
+    post:
+      summary: Start segmentation
+      parameters: [{$ref: '#/components/parameters/CaseId'}]
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SegmentationRequest'}
+      responses:
+        '202': {description: Accepted}
+  /segmentations/{id}:
+    get:
+      summary: Get segmentation
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200': {description: OK}
+  /cases/{case_id}/analyses:
+    post:
+      summary: Start MI risk analysis
+      parameters: [{$ref: '#/components/parameters/CaseId'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AnalysisRequest'}
+      responses:
+        '202': {description: Accepted}
+  /analyses/{id}:
+    get:
+      summary: Get analysis
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200': {description: OK}
+  /analyses/{id}/explainability:
+    post:
+      summary: Generate Grad-CAM
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '202': {description: Accepted}
+  /cases/{case_id}/reports:
+    post:
+      summary: Generate report
+      parameters: [{$ref: '#/components/parameters/CaseId'}]
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReportRequest'}
+      responses:
+        '202': {description: Accepted}
+  /jobs/{id}:
+    get:
+      summary: Job status
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200': {description: OK}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    CaseId:
+      in: path
+      name: case_id
+      required: true
+      schema: {type: string}
+    Id:
+      in: path
+      name: id
+      required: true
+      schema: {type: string}
+  schemas:
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: {type: string, format: email}
+        password: {type: string, minLength: 8}
+    CaseCreate:
+      type: object
+      required: [view_type]
+      properties:
+        title: {type: string, maxLength: 200}
+        view_type: {type: string, enum: [A4C, A2C]}
+        notes: {type: string, maxLength: 2000}
+    UploadUrlRequest:
+      type: object
+      required: [filename, content_type, size_bytes]
+      properties:
+        filename: {type: string}
+        content_type: {type: string}
+        size_bytes: {type: integer, format: int64}
+    UploadCompleteRequest:
+      type: object
+      required: [object_key, original_filename, content_type, size_bytes, checksum_sha256]
+      properties:
+        object_key: {type: string}
+        original_filename: {type: string}
+        content_type: {type: string}
+        size_bytes: {type: integer, format: int64}
+        checksum_sha256: {type: string}
+    SegmentationRequest:
+      type: object
+      properties:
+        model_version_id: {type: string}
+        strategy: {type: string, enum: [FULL_MASK, ROI_FALLBACK]}
+    AnalysisRequest:
+      type: object
+      required: [segmentation_id]
+      properties:
+        segmentation_id: {type: string}
+        model_version_id: {type: string}
+        clip_length: {type: integer, default: 32}
+        stride: {type: integer, default: 16}
+        aggregation_method:
+          {type: string, enum: [MEAN, MEDIAN, MAX, TOP_K_MEAN], default: MEAN}
+    ReportRequest:
+      type: object
+      properties:
+        format: {type: string, enum: [PDF, HTML], default: PDF}
+        language: {type: string, default: ko-KR}
