@@ -28,10 +28,27 @@ services:
     ports: ["8000:8000"]
     depends_on: [mariadb, redis, minio]
 
-  worker:
+  # GPU: 2D LV segmentation + LV 정량화
+  ai-worker:
     build: ./services/ai-worker
     env_file: .env
-    command: celery -A app.worker worker -l INFO -Q gpu --concurrency=1
+    command: celery -A app.worker worker -l INFO -Q gpu,metadata,quality --concurrency=1
+    depends_on: [redis, mariadb, minio]
+
+  # 외부 VLM API 호출. GPU를 쓰지 않으므로 concurrency를 올린다.
+  vlm-worker:
+    build: ./services/vlm-worker
+    env_file: .env
+    command: celery -A app.worker worker -l INFO -Q vlm --concurrency=4
+    volumes:
+      - ./prompts:/prompts:ro
+    depends_on: [redis, mariadb, minio]
+
+  # HTML/PDF 렌더링. VLM을 호출하지 않는다.
+  report-worker:
+    build: ./services/report-worker
+    env_file: .env
+    command: celery -A app.worker worker -l INFO -Q report --concurrency=2
     depends_on: [redis, mariadb, minio]
 
 volumes:
