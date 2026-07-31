@@ -1,6 +1,7 @@
 import axios from "axios";
 import { auth } from "@/firebase";
-import getEnv from "@/utils/getEnv";
+import getEnv, { IS_DEV_AUTH } from "@/utils/getEnv";
+import { devIdToken } from "./devAuth";
 
 const API_BASE_URL = getEnv("BACK_API_URL");
 
@@ -15,17 +16,26 @@ const apiClient = axios.create({
     },
 });
 
+/** 현재 인증 모드에 맞는 토큰을 돌려준다. */
+export const resolveIdToken = async () => {
+    if (IS_DEV_AUTH) {
+        return devIdToken();
+    }
+    const user = auth?.currentUser;
+    if (!user) return null;
+    // Firebase ID Token은 1시간마다 만료되므로, 매 요청마다 새로 가져옴
+    return user.getIdToken();
+};
+
 /**
  * Request Interceptor
- * 모든 요청 전에 Firebase ID Token을 Authorization 헤더에 추가
+ * 모든 요청 전에 ID Token을 Authorization 헤더에 추가
  */
 apiClient.interceptors.request.use(
     async (config) => {
-        const user = auth.currentUser;
-        if (user) {
-            // Firebase ID Token은 1시간마다 만료되므로, 매 요청마다 새로 가져옴
-            const idToken = await user.getIdToken();
-            config.headers.Authorization = `Bearer ${idToken}`;
+        const token = await resolveIdToken();
+        if (token) {
+            config.headers.Authorization = `Bearer ${token}`;
         }
         return config;
     },
@@ -43,11 +53,10 @@ apiClient.interceptors.response.use(
     (error) => {
         if (error.response?.status === 401) {
             console.error("인증이 만료되었습니다. 다시 로그인해주세요.");
-            // 필요시 로그아웃 처리나 로그인 페이지 리다이렉트 추가
         }
         return Promise.reject(error);
     }
 );
 
+export { API_BASE_URL };
 export default apiClient;
-

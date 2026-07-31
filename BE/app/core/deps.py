@@ -2,16 +2,23 @@ from typing import Generator
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from firebase_admin import auth
 from sqlalchemy.orm import Session
 
+from app.core.config import (
+    AUTH_MODE,
+    DEV_USER_EMAIL,
+    DEV_USER_NAME,
+    DEV_USER_ROLE,
+    DEV_USER_UID,
+)
 from app.core.enums import UserRole
 from app.core.errors import forbidden
 from app.db.session import SessionLocal
 from app.models.user import User
 from app.services.user import get_or_create_user
 
-security = HTTPBearer()
+# dev 모드에서는 Authorization 헤더가 없어도 통과시킨다.
+security = HTTPBearer(auto_error=AUTH_MODE != "dev")
 
 
 def get_db() -> Generator[Session, None, None]:
@@ -21,6 +28,25 @@ def get_db() -> Generator[Session, None, None]:
         yield db
     finally:
         db.close()
+
+
+def _dev_token(credentials: HTTPAuthorizationCredentials | None) -> dict:
+    """로컬 개발용 가짜 토큰.
+
+    `Bearer dev:<uid>` 형태를 주면 해당 uid로, 없으면 기본 dev 사용자로 로그인한다.
+    config에서 APP_ENV가 local이 아니면 기동 자체를 막으므로 프로덕션에 새지 않는다.
+    """
+    uid, email, name = DEV_USER_UID, DEV_USER_EMAIL, DEV_USER_NAME
+
+    raw = credentials.credentials if credentials else ""
+    if raw.startswith("dev:"):
+        requested = raw[4:].strip()
+        if requested:
+            uid = requested
+            email = f"{requested}@localhost"
+            name = requested
+
+    return {"uid": uid, "email": email, "name": name, "picture": None}
 
 
 async def get_current_user(
@@ -35,6 +61,11 @@ async def get_current_user(
     Raises:
         HTTPException: 토큰이 유효하지 않거나 만료된 경우
     """
+    if AUTH_MODE == "dev":
+        return _dev_token(credentials)
+
+    from firebase_admin import auth
+
     token = credentials.credentials
 
     try:
@@ -65,13 +96,19 @@ def get_current_db_user(
 
     역할은 Firebase custom claim이 아니라 이 레코드를 신뢰 원본으로 삼는다.
     """
-    user, _ = get_or_create_user(
+    user, is_new = get_or_create_user(
         db=db,
         uid=token["uid"],
         email=token.get("email"),
         name=token.get("name"),
         picture=token.get("picture"),
     )
+
+    # 로컬 개발에서는 첫 생성 시 원하는 역할을 부여해 관리자 화면까지 확인할 수 있게 한다.
+    if is_new and AUTH_MODE == "dev" and DEV_USER_ROLE in set(UserRole):
+        user.role = DEV_USER_ROLE
+        db.commit()
+        db.refresh(user)
 
     if not user.is_active:
         raise forbidden("This account is deactivated.")

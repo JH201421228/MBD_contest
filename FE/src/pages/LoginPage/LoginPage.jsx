@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import LoadingSpinner from "@/components/LoadingSpinner/LoadingSpinner";
 import { useCurrentUser, useGoogleLogin } from "@/hooks/useAuth";
+import { IS_DEV_AUTH } from "@/utils/getEnv";
 import styles from "./LoginPage.module.css";
 
 /**
@@ -39,13 +40,23 @@ function LoginPage() {
                 <h1 className={styles.title}>EchoMI Assist</h1>
                 <p className={styles.subtitle}>A4C 심장초음파 분석 연구용 프로토타입</p>
 
+                {IS_DEV_AUTH ? (
+                    <p className={styles.devBadge}>
+                        로컬 개발 모드 · Firebase 없이 목 계정으로 로그인합니다
+                    </p>
+                ) : null}
+
                 <button
                     type="button"
                     className={styles.loginButton}
                     onClick={() => loginMutation.mutate()}
                     disabled={loginMutation.isPending}
                 >
-                    {loginMutation.isPending ? "로그인 중..." : "Google 계정으로 로그인"}
+                    {loginMutation.isPending
+                        ? "로그인 중..."
+                        : IS_DEV_AUTH
+                          ? "로컬 계정으로 로그인"
+                          : "Google 계정으로 로그인"}
                 </button>
 
                 {loginMutation.isError ? (

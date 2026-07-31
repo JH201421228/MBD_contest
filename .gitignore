@@ -202,13 +202,16 @@ sketch
 ### venv ###
 # Virtualenv
 # http://iamzed.com/2009/05/07/a-primer-on-virtualenv/
-[Bb]in
-[Ii]nclude
-[Ll]ib
-[Ll]ib64
-[Ll]ocal
-[Ss]cripts
+#
+# 주의: 원래 템플릿에는 [Bb]in, [Ll]ib, [Ss]cripts, [Ii]nclude 가 있었으나
+# 이 패턴은 경로 어디에서든 매칭되어 BE/scripts/, FE/src/lib/ 같은
+# 실제 소스 디렉터리를 조용히 무시해 버린다.
+# venv 디렉터리 자체(.venv/, venv/, env/, ENV/)는 위 "# Environments" 절에서
+# 이미 무시하므로 하위 디렉터리 패턴은 제거했다.
 pyvenv.cfg
 pip-selfcheck.json
 
 # End of https://www.toptal.com/developers/gitignore/api/firebase,venv,dotenv,python,react
+### Local dev artifacts
+BE/var/
+*.env.firebase.backup

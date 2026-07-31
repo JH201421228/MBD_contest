@@ -1,9 +1,12 @@
 import json
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 
 load_dotenv()
+
+BASE_DIR = Path(__file__).resolve().parents[2]
 
 
 def must_env(key: str) -> str:
@@ -34,6 +37,7 @@ def _list_env(key: str, default: str) -> list[str]:
 
 
 APP_ENV = os.getenv("APP_ENV", "local")
+IS_LOCAL = APP_ENV.lower() in {"local", "dev", "development", "test"}
 
 # 허용할 프론트엔드 Origin 목록 (콤마 구분).
 # Firebase Hosting 도메인은 배포 후 환경변수로 주입한다.
@@ -42,20 +46,74 @@ CORS_ORIGINS = _list_env(
     "http://localhost:5173,http://127.0.0.1:5173",
 )
 
-DB_HOST = must_env("DB_HOST")
-DB_PORT = must_env("DB_PORT")
-DB_USER = must_env("DB_USER")
-DB_PASSWORD = must_env("DB_PASSWORD")
-DB_CHARSET = must_env("DB_CHARSET")
+# 로컬에서는 Vite가 5173이 점유되면 5174, 5175...로 옮겨가므로
+# 포트를 고정하지 않고 정규식으로 허용할 수 있게 한다. 프로덕션에서는 비워 둔다.
+CORS_ORIGIN_REGEX = os.getenv("CORS_ORIGIN_REGEX") or None
 
-DB_NAME = must_env("DB_NAME")
+# --- 모드 스위치 ---
+# firebase: 실제 Firebase Auth ID Token 검증 (프로덕션)
+# dev:      토큰 검증 없이 고정 사용자로 로그인 (로컬 전용)
+AUTH_MODE = os.getenv("AUTH_MODE", "firebase").lower()
+
+# firebase: Firebase Storage
+# local:    로컬 파일시스템 (로컬 전용)
+STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "firebase").lower()
+
+# ffprobe: 실제 ffmpeg 사용
+# mock:    고정 metadata 반환 (ffmpeg 미설치 환경)
+MEDIA_PROBE = os.getenv("MEDIA_PROBE", "ffprobe").lower()
+
+# 안전장치: 로컬이 아닌 환경에서 dev 모드가 켜지면 기동을 거부한다.
+if not IS_LOCAL:
+    if AUTH_MODE == "dev":
+        raise RuntimeError("AUTH_MODE=dev is only allowed when APP_ENV is local.")
+    if STORAGE_BACKEND == "local":
+        raise RuntimeError("STORAGE_BACKEND=local is only allowed when APP_ENV is local.")
+
+DEV_MODE = IS_LOCAL and AUTH_MODE == "dev"
+
+# dev 모드에서 자동 로그인되는 사용자
+DEV_USER_UID = os.getenv("DEV_USER_UID", "dev-researcher")
+DEV_USER_EMAIL = os.getenv("DEV_USER_EMAIL", "researcher@localhost")
+DEV_USER_NAME = os.getenv("DEV_USER_NAME", "로컬 연구자")
+DEV_USER_ROLE = os.getenv("DEV_USER_ROLE", "ADMIN")
+
+# --- Database ---
+# DATABASE_URL이 있으면 그대로 사용한다 (로컬 SQLite 등).
+# 없으면 DB_* 조합으로 MariaDB URL을 만든다.
+DATABASE_URL = os.getenv("DATABASE_URL")
+
+if not DATABASE_URL:
+    DB_HOST = must_env("DB_HOST")
+    DB_PORT = must_env("DB_PORT")
+    DB_USER = must_env("DB_USER")
+    DB_PASSWORD = must_env("DB_PASSWORD")
+    DB_CHARSET = must_env("DB_CHARSET")
+    DB_NAME = must_env("DB_NAME")
+else:
+    DB_HOST = os.getenv("DB_HOST", "")
+    DB_PORT = os.getenv("DB_PORT", "")
+    DB_USER = os.getenv("DB_USER", "")
+    DB_PASSWORD = os.getenv("DB_PASSWORD", "")
+    DB_CHARSET = os.getenv("DB_CHARSET", "utf8mb4")
+    DB_NAME = os.getenv("DB_NAME", "")
 
 # Celery broker / result backend
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
+# Redis 없이 돌릴 때 task를 호출 즉시 인라인 실행한다 (로컬 전용).
+CELERY_TASK_ALWAYS_EAGER = _bool_env("CELERY_TASK_ALWAYS_EAGER", False)
+
 # --- Firebase ---
 FIREBASE_CREDENTIALS_PATH = os.getenv("FIREBASE_CREDENTIALS_PATH")
 FIREBASE_STORAGE_BUCKET = os.getenv("FIREBASE_STORAGE_BUCKET")
+
+# --- 로컬 저장소 ---
+LOCAL_STORAGE_DIR = os.getenv("LOCAL_STORAGE_DIR", str(BASE_DIR / "var" / "storage"))
+# 로컬 저장소 객체를 내려받는 경로.
+# dev 라우터는 api_router(prefix=/api) 아래에 마운트되므로 /api가 포함되어야 한다.
+LOCAL_STORAGE_URL_PREFIX = os.getenv("LOCAL_STORAGE_URL_PREFIX", "/api/dev/storage")
+PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000")
 
 # --- Upload ---
 MAX_UPLOAD_BYTES = _int_env("MAX_UPLOAD_BYTES", 2 * 1024 * 1024 * 1024)
@@ -102,11 +160,19 @@ FFMPEG_BIN = os.getenv("FFMPEG_BIN", "ffmpeg")
 FFPROBE_BIN = os.getenv("FFPROBE_BIN", "ffprobe")
 
 
-def build_db_url(db_name: str = DB_NAME) -> str:
+def build_db_url(db_name: str | None = None) -> str:
+    if DATABASE_URL and db_name is None:
+        return DATABASE_URL
+    target = db_name or DB_NAME
     return (
-        f"mysql+pymysql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{db_name}"
+        f"mysql+pymysql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{target}"
         f"?charset={DB_CHARSET}"
     )
+
+
+def firebase_enabled() -> bool:
+    """Firebase Admin SDK 초기화가 필요한지."""
+    return AUTH_MODE == "firebase" or STORAGE_BACKEND == "firebase"
 
 
 # Firebase 설정

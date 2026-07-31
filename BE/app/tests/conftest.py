@@ -65,10 +65,37 @@ def current_user():
     return _CurrentUserOverride()
 
 
+def _seed_test_users() -> None:
+    """테스트 사용자를 RESEARCHER로 미리 만들어 둔다.
+
+    dev 인증 모드(AUTH_MODE=dev)에서는 신규 사용자가 DEV_USER_ROLE로 생성되므로,
+    로컬 .env 설정에 따라 권한 테스트 결과가 달라진다. 미리 생성해 두면
+    "신규 사용자" 경로를 타지 않아 테스트가 환경과 무관하게 결정적이 된다.
+    """
+    db = TestingSessionLocal()
+    try:
+        for token in (TEST_USER, OTHER_USER):
+            if db.query(User).filter(User.uid == token["uid"]).first():
+                continue
+            db.add(
+                User(
+                    uid=token["uid"],
+                    email=token["email"],
+                    name=token["name"],
+                    role=UserRole.RESEARCHER.value,
+                    is_active=True,
+                )
+            )
+        db.commit()
+    finally:
+        db.close()
+
+
 @pytest.fixture(scope="function")
 def client(current_user):
     """테스트 클라이언트 생성"""
     Base.metadata.create_all(bind=engine)
+    _seed_test_users()
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_current_user] = current_user
