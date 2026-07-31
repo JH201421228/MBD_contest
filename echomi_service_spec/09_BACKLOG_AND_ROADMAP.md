@@ -1,15 +1,17 @@
 # 개발 백로그 및 6주 로드맵
 
 ## 1주차 기반
-- Monorepo
-- Docker Compose
-- MariaDB/Alembic
-- JWT
+- FE/BE 저장소 정리, Dockerfile(ffmpeg)
+- Cloudtype 배포 파이프라인 (api + worker + MariaDB + Redis)
+- Firebase 프로젝트 생성, Auth·Hosting·Storage 활성화
+- Alembic 마이그레이션 (users, cases)
+- Firebase ID Token 검증 및 role 판정
 - Case CRUD
-- MinIO
-- React Shell
+- React App Shell + ProtectedRoute
 
 ## 2주차 Video/Quality
+- Storage 경로 발급·완료 검증, Storage Rules 배포
+- 재개 가능 업로드 UI
 - metadata
 - preview
 - quality metrics
@@ -18,9 +20,9 @@
 - job polling
 
 ## 3주차 Segmentation
-- adapter interface
-- mock
-- actual model
+- `SegmentationProvider` 인터페이스 + mock
+- NPU 서버 실제 연동, batch 분할·재시도
+- npu_requests 기록, `/health/npu`
 - mask postprocess
 - overlay video
 - Segmentation UI
@@ -42,67 +44,83 @@
 
 ## 6주차 안정화
 - E2E
-- performance
-- failure handling (VLM 장애 시나리오 포함)
-- 비용 상한·사용량 대시보드
+- performance (NPU·VLM 지연 분리 측정)
+- failure handling (NPU·VLM 장애 시나리오 포함)
+- 비용 상한·사용량 대시보드, NPU health 화면
 - 프롬프트 골든 케이스 회귀
 - demo dataset
-- deployment
+- 프로덕션 배포 리허설
 - presentation
 
 ## Epic
-1. Authentication
-2. Case/Upload
+1. Authentication (Firebase)
+2. Case/Upload (Firebase Storage)
 3. Quality
-4. Segmentation
+4. Segmentation (NPU 원격 추론)
 5. Quantification
 6. VLM Interpretation
 7. Report
-8. Operations (비용·사용량·프롬프트 버전)
+8. Operations (배포·가용성·비용·프롬프트 버전)
 
 ## 우선순위
 
 ### P0
-Auth, Upload, Quality, Segmentation, Quantification, VLM Interpretation, Results, Disclaimer
+Auth, Upload, Quality, Segmentation, Quantification, VLM Interpretation, Results, Disclaimer, Cloudtype·Firebase 배포
 
 ### P1
-Evidence UI, PDF, History, Retry, VLM 사용량·비용 기록
+Evidence UI, PDF, History, Retry, NPU·VLM 사용량 기록, Storage Rules 테스트
 
 ### P2
-A2C, provider 다중화·failover, 프롬프트 A/B, Admin Registry, Multi-view
+A2C, provider 다중화·failover, NPU 다중화, 프롬프트 A/B, Admin Registry, Admin Users, Multi-view
 
 ## 팀 역할
 
 | 역할 | 담당 |
 |---|---|
-| AI 1 | Segmentation/Quality |
+| AI 1 | Quality/전처리/NPU 연동 검증 |
 | AI 2 | LV 정량화/Key frame/VLM 프롬프트·검증 |
-| Backend | FastAPI/DB/Queue/Storage/VLM 어댑터 |
-| Frontend | React/Video/Result/Evidence/Report |
-| PM·QA | 통합, 문서, 발표 |
+| Backend | FastAPI/DB/Queue/Firebase Storage/원격 추론 어댑터 |
+| Frontend | React/Auth/Video/Result/Evidence/Report |
+| Infra·PM·QA | Cloudtype·Firebase 배포, NPU 서버 연계, 통합, 문서, 발표 |
 
 ## 첫 스프린트
 
 ### BE-001 FastAPI
-- health
+- health (`/health/live`, `/health/ready`, `/health/db`)
 - config
 - log/error
 - test
 
-### BE-002 Case
+### BE-002 Auth
+- Firebase Admin SDK 초기화
+- ID Token 검증 의존성
+- users upsert, role 판정
+- ADMIN 전용 의존성
+
+### BE-003 Case
 - model/migration/CRUD/ownership
 
 ### FE-001 App Shell
 - router/sidebar/header/auth guard/warning
 
-### INFRA-001 Compose
-- MariaDB/Redis/MinIO/API/GPU Worker/VLM Worker
+### INFRA-001 배포
+- BE Dockerfile (ffmpeg 포함)
+- Cloudtype 서비스 2개(api, worker) + MariaDB/Redis
+- Firebase 프로젝트, Hosting, Storage Rules
+- 로컬 개발용 docker-compose
 
-### AI-001 Seg Adapter
+### AI-001 Segmentation Provider
 ```python
-class SegmentationService:
-    def predict_video(self, input_path: str, output_dir: str):
+class SegmentationProvider(Protocol):
+    def infer_batch(self, frames: list[np.ndarray]) -> BatchMaskResult:
         ...
+
+    def health(self) -> ProviderHealth:
+        ...
+
+
+class MockSegmentationProvider(SegmentationProvider):
+    """고정 mask를 반환한다. CI 기본 구현."""
 ```
 
 ### AI-002 Quantification

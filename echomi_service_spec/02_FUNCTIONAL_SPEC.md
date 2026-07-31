@@ -2,14 +2,30 @@
 
 ## AUTH
 
-### AUTH-001 로그인
-- 입력: email, password
-- 출력: access/refresh token, user profile
-- 실패: 401 INVALID_CREDENTIALS
+인증은 Firebase Auth에 위임한다. 백엔드는 토큰을 발급하지 않고 검증만 한다. 비밀번호·refresh token을 저장하지 않는다.
 
-### AUTH-002 로그아웃
-- refresh token 폐기
-- client auth state 초기화
+### AUTH-001 로그인
+- FE: Firebase Google 팝업 로그인 → ID Token 획득
+- FE → BE: `Authorization: Bearer <Firebase ID Token>`으로 `POST /auth/login`
+- BE: Admin SDK `verify_id_token`으로 검증 후 uid 기준 사용자 조회/생성(upsert)
+- 출력: user profile(uid, email, name, picture, role, is_new_user)
+- 실패: 401 `INVALID_ID_TOKEN` / `TOKEN_EXPIRED`
+
+### AUTH-002 토큰 갱신
+- Firebase SDK가 클라이언트에서 자동 갱신한다(기본 1시간 만료).
+- Axios 요청 인터셉터가 매 요청마다 `getIdToken()`으로 최신 토큰을 첨부한다.
+- 백엔드에 refresh 엔드포인트를 두지 않는다.
+
+### AUTH-003 로그아웃
+- Firebase `signOut` 호출
+- client 캐시(React Query) 초기화
+- 서버 측 세션 상태가 없으므로 별도 API 호출이 필요 없다
+
+### AUTH-004 역할
+- `users.role`은 `RESEARCHER`(기본) 또는 `ADMIN`
+- 최초 로그인 시 `RESEARCHER`로 생성
+- ADMIN만 다른 사용자의 role을 변경할 수 있다
+- 역할은 Firebase custom claim이 아니라 애플리케이션 DB를 신뢰 원본으로 삼는다
 
 ## CASE
 
@@ -36,17 +52,34 @@
 
 ## VIDEO
 
-### VID-001 Presigned URL 발급
-- filename, content_type, size_bytes 검증
-- object_key는 서버가 생성
+저장소는 Firebase Storage를 사용한다. 2GB급 파일은 재개 가능 업로드가 필요하므로, 업로드는 브라우저가 Firebase Storage SDK로 직접 수행하고 서버는 경로 발급과 사후 검증만 담당한다.
+
+### VID-001 업로드 경로 발급
+- 입력: filename, content_type, size_bytes
+- 검증: 확장자·MIME 화이트리스트, 크기 상한(2GB)
+- 출력: 서버가 생성한 `object_key`
+- object_key 규칙:
+
+```text
+users/{uid}/cases/{case_id}/original/{uuid}.{ext}
+```
+
+경로 선두에 uid를 두는 이유는 Firebase Storage Rules가 애플리케이션 DB를 조회할 수 없기 때문이다. Rules는 `request.auth.uid`와 경로의 uid가 일치하는지만 검사하여 타인 경로 쓰기를 차단한다(11_SECURITY_PRIVACY 참조).
 
 ### VID-002 Upload Complete
-- object 존재, 크기, checksum 확인
+- 클라이언트가 업로드 완료 후 object_key와 checksum을 전달
+- 서버가 Admin SDK로 object 존재·크기·content type을 재확인
+- 클라이언트가 보낸 크기와 실제 크기가 다르면 422
+- object_key가 요청자 uid 경로가 아니면 403
 - metadata job enqueue
 
 ### VID-003 Metadata
 - codec, format, duration, FPS, width, height, frame_count
 - poster/preview 생성
+
+### VID-004 다운로드 URL
+- 결과 artifact·리포트는 Admin SDK의 signed URL로 제공한다(기본 15분).
+- Storage 객체는 공개로 두지 않는다.
 
 ## QUALITY CHECK
 
@@ -84,15 +117,31 @@ Fatal:
 
 ## SEGMENTATION
 
+mask 추론은 자체 NPU 서버에서 수행한다. Cloudtype 워커는 전처리·후처리·artifact 생성만 담당한다.
+
 ### SEG-001 실행
-1. decode
-2. frame 처리
-3. 2D mask inference
+1. decode (Cloudtype 워커)
+2. frame 처리 및 정규화 (Cloudtype 워커)
+3. **NPU 서버로 frame batch 전송 → mask 수신** (원격 HTTP)
 4. threshold
 5. largest component
 6. hole filling/morphology
 7. temporal smoothing
 8. overlay/segmented video 생성
+
+### SEG-001a NPU 호출 규약
+- 애플리케이션은 `SegmentationProvider` 인터페이스에만 의존한다.
+- 전송 단위는 frame batch이며, 기본 batch size 16. 영상 전체를 한 번에 보내지 않는다.
+- 요청·응답 계약은 07_AI_PIPELINE_SPEC의 NPU 추론 계약을 따른다.
+- timeout 기본 30초/batch, 재시도 최대 3회(2s, 4s, 8s backoff + jitter).
+- 연결 실패·timeout·5xx만 재시도한다. 4xx는 즉시 실패한다.
+- 모든 batch 시도를 `npu_requests`에 기록한다.
+- endpoint·인증정보·batch size는 `model_versions`(model_type=SEGMENTATION)에 저장한다.
+
+### SEG-001b 부분 실패 처리
+- 특정 batch가 최종 실패하면 해당 frame들을 실패 frame으로 표시하고 나머지로 진행한다.
+- 실패 frame 비율이 SEG-002의 FAILED 기준을 넘으면 fallback 또는 중단으로 이어진다.
+- 전체 batch의 절반 이상이 실패하면 NPU 장애로 간주하고 즉시 중단한다(`NPU_UNAVAILABLE`).
 
 ### SEG-002 Quality
 - mean confidence
@@ -227,8 +276,10 @@ Case, video, quality, segmentation, LV 정량 지표, risk level, VLM confidence
 
 ## ADMIN
 
-- segmentation model version 등록/활성화
+- segmentation model version(NPU endpoint 포함) 등록/활성화
 - VLM provider/model/prompt version 등록/활성화
+- NPU 가용성·지연·실패율 조회
 - VLM 사용량·비용·실패율 조회
+- 사용자 역할 변경 (RESEARCHER ↔ ADMIN)
 - job retry/cancel
 - audit log

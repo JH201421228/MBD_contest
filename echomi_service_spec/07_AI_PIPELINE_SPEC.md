@@ -2,8 +2,8 @@
 
 ## 목표
 
-- 2D CNN: LV cavity/ROI mask (유일한 자체 학습 모델)
-- 정량화: LV area curve, ED/ES, EF-proxy, sector wall motion, key frame 선정
+- 2D CNN: LV cavity/ROI mask (유일한 자체 학습 모델, **자체 NPU 서버에서 원격 추론**)
+- 정량화: LV area curve, ED/ES, EF-proxy, sector wall motion, key frame 선정 (Cloudtype 워커)
 - 외부 VLM API: risk level 판단 + 소견·근거 서술
 
 3D CNN 분류기와 Grad-CAM은 사용하지 않는다. 설명가능성은 정량 지표와 VLM이 제시한 근거(evidence)를 key frame·지표에 연결하는 방식으로 제공한다.
@@ -36,9 +36,83 @@ temporal window(clip) 생성 단계는 제거되었다. 시간 정보는 clip te
 ## Segmentation
 
 권장:
-- U-Net 또는 공개 LV segmentation 모델 adapter
+- U-Net 또는 공개 LV segmentation 모델
 - per-frame inference
 - temporal smoothing
+
+실행 위치가 나뉜다. 전처리·후처리는 Cloudtype 워커, mask 추론은 NPU 서버다.
+
+### 어댑터
+
+```python
+class SegmentationProvider(Protocol):
+    def infer_batch(self, frames: list[np.ndarray]) -> BatchMaskResult:
+        ...
+
+    def health(self) -> ProviderHealth:
+        ...
+```
+
+애플리케이션 코드는 NPU SDK나 HTTP 세부사항을 직접 참조하지 않는다. CI 기본 구현은 `MockSegmentationProvider`(고정 mask 재생)다.
+
+### NPU 추론 계약 (기본안)
+
+> **가정**: 아래는 NPU 서버 실제 스펙을 받기 전의 기본 계약이다. 서버가 다른 형태를 제공하면 `NpuHttpProvider` 구현만 교체하고 상위 파이프라인은 유지한다. 확정 시 이 절을 실제 스펙으로 대체한다.
+
+요청:
+
+```http
+POST {endpoint}
+Authorization: Bearer <NPU_API_TOKEN>
+Content-Type: application/json
+X-Request-ID: <uuid>
+
+{
+  "model_id": "lvseg-unet-v1",
+  "batch_id": "seg_01:batch_003",
+  "input": {
+    "dtype": "float32",
+    "shape": [16, 3, 256, 256],
+    "encoding": "base64-npy",
+    "data": "<base64>"
+  }
+}
+```
+
+응답:
+
+```json
+{
+  "model_id": "lvseg-unet-v1",
+  "model_revision": "2026-05-12",
+  "output": {
+    "dtype": "float32",
+    "shape": [16, 1, 256, 256],
+    "encoding": "base64-npy",
+    "data": "<base64>"
+  },
+  "inference_time_ms": 780
+}
+```
+
+규약:
+- 출력은 sigmoid 적용 전 확률맵이 아니라 **0~1 확률맵**이어야 한다. threshold는 클라이언트가 적용한다.
+- batch size 기본 16, `model_versions.request_params.batch_size`로 조정한다.
+- 요청·응답 shape의 batch 차원이 다르면 `NPU_INVALID_RESPONSE`로 처리한다.
+- NaN/Inf가 포함되면 해당 batch를 실패로 간주한다.
+- 전송량이 문제가 되면 float32 대신 uint8 양자화 입력과 gzip 압축을 협의한다(대안, 미확정).
+
+인증·네트워크:
+- Bearer 토큰을 기본으로 하고, NPU 서버가 외부망에 노출되므로 mTLS 또는 IP allowlist를 병행 권장한다.
+- 전송 구간은 반드시 TLS.
+- 토큰은 Cloudtype 환경변수(`NPU_API_TOKEN`)로만 주입한다.
+
+### 재시도·부분 실패
+- 연결 실패/timeout/5xx: batch 단위로 최대 3회, 지수 backoff(2s, 4s, 8s) + jitter
+- 4xx: 즉시 실패
+- 최종 실패한 batch의 frame은 실패 frame으로 표시하고 나머지로 진행
+- 전체 batch의 50% 이상 실패 시 즉시 중단(`NPU_UNAVAILABLE`)
+- 모든 시도를 `npu_requests`에 기록
 
 후처리:
 - threshold
@@ -157,14 +231,16 @@ class VLMProvider(Protocol):
 
 ## Model Package
 
-### Segmentation
-- model.pt
-- config.json
-- preprocessing.json
-- metrics.json
-- checksum
-- git commit
-- training data version
+### Segmentation (NPU 서버 보유)
+애플리케이션은 가중치를 보관하지 않는다. 대신 다음을 기록·관리한다.
+- endpoint, endpoint_alias
+- remote_model_id, 응답으로 받은 model_revision
+- input_spec (shape, dtype, 정규화 방식)
+- request_params (batch_size, timeout, max_retries)
+- 전처리 버전
+- 검증 세트 기준 Dice/IoU (NPU 서버 배포 시 측정값)
+
+NPU 서버 측에서는 model.pt, config.json, checksum, git commit, training data version을 별도로 관리하고, `model_revision`으로 애플리케이션과 연결한다.
 
 ### VLM
 학습 artifact가 없다. 대신 다음을 버전 관리한다.
@@ -178,12 +254,15 @@ class VLMProvider(Protocol):
 프롬프트 파일은 저장소에서 버전 관리하고, 변경 시 prompt_version을 올린 새 `model_versions` 레코드로 등록한다.
 
 ## 재현성
-- seed (segmentation 및 전처리)
-- PyTorch/CUDA
-- segmentation model checksum
-- preprocessing version
+- seed (전처리 및 정량화)
+- 전처리 버전
+- NPU endpoint_alias / remote_model_id / model_revision
 - VLM provider/model/prompt_version
 - request params 및 temperature=0
 - 요청 payload와 원문 응답 보관
 
-VLM은 temperature=0에서도 완전한 결정성을 보장하지 않는다. 동일 입력의 재현성은 저장된 원문 응답으로 확보하며, 리포트는 저장된 해석을 렌더링하므로 항상 동일하다.
+두 추론 모두 원격이므로 애플리케이션 단독으로는 비트 단위 재현을 보장할 수 없다.
+- segmentation: NPU 서버가 모델을 교체하면 `model_revision`이 달라지므로, 결과 비교 시 이 값이 같은지 먼저 확인한다.
+- VLM: temperature=0에서도 완전한 결정성이 없다. 동일 입력의 재현성은 저장된 원문 응답으로 확보한다.
+
+리포트는 저장된 해석을 렌더링하므로 언제 다시 생성해도 동일하다.

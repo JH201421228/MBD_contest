@@ -1,26 +1,39 @@
 openapi: 3.0.3
 info:
   title: EchoMI Assist API
-  version: 0.2.0
+  version: 0.3.0
   description: >-
-    A4C 심장초음파 분석 API. 자체 추론은 2D LV segmentation과 정량화까지이며,
-    risk 판단과 소견 서술은 외부 VLM API 호출로 생성한다.
+    A4C 심장초음파 분석 API. 인증은 Firebase Auth ID Token 검증으로 수행하고,
+    LV segmentation은 자체 NPU 서버, risk 판단과 소견 서술은 외부 VLM API로 위임한다.
+    모든 보호된 엔드포인트는 Authorization 헤더에 Firebase ID Token을 요구한다.
 servers:
   - url: /api/v1
 security:
-  - bearerAuth: []
+  - firebaseIdToken: []
 paths:
   /auth/login:
     post:
-      security: []
-      summary: Login
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/LoginRequest'}
+      summary: Verify Firebase ID Token and upsert the user record
+      description: >-
+        요청 본문이 없다. Authorization 헤더의 Firebase ID Token을 검증하고
+        uid 기준으로 사용자 레코드를 생성하거나 갱신한다.
       responses:
-        '200': {description: OK}
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LoginResponse'}
+        '401': {description: INVALID_ID_TOKEN / TOKEN_EXPIRED}
+  /auth/me:
+    get:
+      summary: Get current user
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        '401': {description: Unauthorized}
   /cases:
     post:
       summary: Create case
@@ -56,17 +69,25 @@ paths:
             schema: {$ref: '#/components/schemas/ReanalyzeRequest'}
       responses:
         '202': {description: Accepted}
-  /cases/{case_id}/videos/upload-url:
+  /cases/{case_id}/videos/upload-path:
     post:
-      summary: Create presigned upload URL
+      summary: Issue a Firebase Storage object key for direct browser upload
+      description: >-
+        서버는 object_key만 발급한다. 실제 업로드는 브라우저가 Firebase Storage SDK의
+        재개 가능 업로드로 수행하며, Storage Rules가 경로 선두 uid와 request.auth.uid
+        일치를 강제한다.
       parameters: [{$ref: '#/components/parameters/CaseId'}]
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/UploadUrlRequest'}
+            schema: {$ref: '#/components/schemas/UploadPathRequest'}
       responses:
-        '200': {description: OK}
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UploadPathResponse'}
   /cases/{case_id}/videos/complete:
     post:
       summary: Complete upload
@@ -78,6 +99,9 @@ paths:
             schema: {$ref: '#/components/schemas/UploadCompleteRequest'}
       responses:
         '202': {description: Accepted}
+        '403': {description: STORAGE_PATH_FORBIDDEN}
+        '404': {description: STORAGE_OBJECT_NOT_FOUND}
+        '422': {description: Size or content type mismatch}
   /cases/{case_id}/quality-checks:
     post:
       summary: Start quality check
@@ -92,7 +116,7 @@ paths:
         '200': {description: OK}
   /cases/{case_id}/segmentations:
     post:
-      summary: Start segmentation and LV quantification
+      summary: Start segmentation (NPU remote inference) and LV quantification
       parameters: [{$ref: '#/components/parameters/CaseId'}]
       requestBody:
         content:
@@ -100,12 +124,17 @@ paths:
             schema: {$ref: '#/components/schemas/SegmentationRequest'}
       responses:
         '202': {description: Accepted}
+        '503': {description: NPU_UNAVAILABLE}
   /segmentations/{id}:
     get:
       summary: Get segmentation with LV metrics and key frames
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses:
-        '200': {description: OK}
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Segmentation'}
   /cases/{case_id}/interpretations:
     post:
       summary: Request VLM interpretation (external API call)
@@ -132,7 +161,7 @@ paths:
         '504': {description: External VLM provider timeout}
   /interpretations/{id}/raw:
     get:
-      summary: Get presigned URL for the raw VLM response (ADMIN only)
+      summary: Get signed URL for the raw VLM response (ADMIN only)
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses:
         '200': {description: OK}
@@ -182,6 +211,15 @@ paths:
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses:
         '200': {description: OK}
+  /admin/npu-usage:
+    get:
+      summary: NPU health, latency and failure summary
+      parameters:
+        - {in: query, name: from, schema: {type: string, format: date}}
+        - {in: query, name: to, schema: {type: string, format: date}}
+      responses:
+        '200': {description: OK}
+        '403': {description: Forbidden}
   /admin/vlm-usage:
     get:
       summary: VLM usage and cost summary
@@ -191,12 +229,43 @@ paths:
         - {in: query, name: group_by, schema: {type: string, enum: [day, model]}}
       responses:
         '200': {description: OK}
+        '403': {description: Forbidden}
+  /admin/users:
+    get:
+      summary: List users
+      parameters:
+        - {in: query, name: role, schema: {type: string, enum: [RESEARCHER, ADMIN]}}
+        - {in: query, name: q, schema: {type: string}}
+      responses:
+        '200': {description: OK}
+        '403': {description: Forbidden}
+  /admin/users/{uid}/role:
+    patch:
+      summary: Change a user's role
+      parameters:
+        - {in: path, name: uid, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: {type: string, enum: [RESEARCHER, ADMIN]}
+      responses:
+        '200': {description: OK}
+        '403': {description: Forbidden}
+        '409': {description: CANNOT_CHANGE_OWN_ROLE}
 components:
   securitySchemes:
-    bearerAuth:
+    firebaseIdToken:
       type: http
       scheme: bearer
       bearerFormat: JWT
+      description: >-
+        Firebase Auth ID Token. 클라이언트 Firebase SDK가 발급·갱신하며,
+        서버는 Admin SDK verify_id_token으로 검증만 한다.
   parameters:
     CaseId:
       in: path
@@ -209,12 +278,20 @@ components:
       required: true
       schema: {type: string}
   schemas:
-    LoginRequest:
+    User:
       type: object
-      required: [email, password]
       properties:
-        email: {type: string, format: email}
-        password: {type: string, minLength: 8}
+        uid: {type: string, description: Firebase Auth UID}
+        email: {type: string, format: email, nullable: true}
+        name: {type: string, nullable: true}
+        picture: {type: string, nullable: true}
+        role: {type: string, enum: [RESEARCHER, ADMIN]}
+        is_new_user: {type: boolean, default: false}
+    LoginResponse:
+      type: object
+      properties:
+        message: {type: string}
+        user: {$ref: '#/components/schemas/User'}
     CaseCreate:
       type: object
       required: [view_type]
@@ -228,13 +305,21 @@ components:
         segmentation_model_version_id: {type: string}
         vlm_model_version_id: {type: string}
         reuse_segmentation: {type: boolean, default: true}
-    UploadUrlRequest:
+    UploadPathRequest:
       type: object
       required: [filename, content_type, size_bytes]
       properties:
         filename: {type: string}
         content_type: {type: string}
         size_bytes: {type: integer, format: int64}
+    UploadPathResponse:
+      type: object
+      properties:
+        object_key:
+          type: string
+          example: users/firebase-uid-abc123/cases/case_01/original/uuid.mp4
+        bucket: {type: string}
+        max_size_bytes: {type: integer, format: int64}
     UploadCompleteRequest:
       type: object
       required: [object_key, original_filename, content_type, size_bytes, checksum_sha256]
@@ -249,6 +334,27 @@ components:
       properties:
         model_version_id: {type: string}
         strategy: {type: string, enum: [FULL_MASK, ROI_FALLBACK]}
+    Segmentation:
+      type: object
+      properties:
+        id: {type: string}
+        status: {type: string, enum: [QUEUED, RUNNING, SUCCEEDED, WARNING, FAILED]}
+        strategy: {type: string, enum: [FULL_MASK, ROI_FALLBACK]}
+        model_version: {type: string}
+        mean_confidence: {type: number, nullable: true}
+        failed_frame_ratio: {type: number, nullable: true}
+        temporal_consistency: {type: number, nullable: true}
+        fallback_used: {type: boolean, default: false}
+        lv_metrics: {$ref: '#/components/schemas/LvMetrics'}
+        key_frames:
+          type: array
+          items: {$ref: '#/components/schemas/KeyFrame'}
+        artifacts:
+          type: object
+          properties:
+            overlay_preview_url: {type: string}
+            overlay_video_url: {type: string}
+            segmented_video_url: {type: string}
     LvMetrics:
       type: object
       properties:
@@ -264,6 +370,17 @@ components:
         area_curve:
           type: array
           items: {type: number}
+        npu:
+          type: object
+          description: NPU 원격 추론 실행 정보
+          properties:
+            endpoint_alias: {type: string}
+            remote_model_id: {type: string}
+            model_revision: {type: string}
+            total_batches: {type: integer}
+            failed_batches: {type: integer}
+            retried_batches: {type: integer}
+            inference_time_ms: {type: integer}
         sectors:
           type: array
           items:
@@ -351,15 +468,32 @@ components:
         disclaimer: {type: string}
     SegmentationModelVersionCreate:
       type: object
-      required: [model_type, name, version, artifact_uri, checksum_sha256, input_spec]
+      required: [model_type, name, version, endpoint, remote_model_id, input_spec]
+      description: >-
+        추론은 자체 NPU 서버가 수행하므로 모델 artifact와 checksum을 요구하지 않는다.
+        재현성은 NPU 응답의 model_revision으로 확보한다.
       properties:
         model_type: {type: string, enum: [SEGMENTATION]}
-        name: {type: string}
-        version: {type: string}
-        artifact_uri: {type: string}
-        checksum_sha256: {type: string}
-        framework: {type: string, default: PYTORCH}
-        input_spec: {type: object}
+        name: {type: string, example: lvseg}
+        version: {type: string, example: v1}
+        endpoint: {type: string, format: uri}
+        endpoint_alias: {type: string, example: lab-npu-01}
+        remote_model_id: {type: string, example: lvseg-unet-v1}
+        input_spec:
+          type: object
+          properties:
+            shape:
+              type: array
+              items: {type: integer}
+              example: [1, 3, 256, 256]
+            dtype: {type: string, default: float32}
+            normalize: {type: string, example: imagenet}
+        request_params:
+          type: object
+          properties:
+            batch_size: {type: integer, default: 16}
+            timeout_seconds: {type: integer, default: 30}
+            max_retries: {type: integer, default: 3}
         metrics: {type: object}
     VlmModelVersionCreate:
       type: object

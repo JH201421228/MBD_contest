@@ -10,12 +10,19 @@
 
 ## SCR-001 Login
 
+Firebase Auth Google 로그인만 제공한다. 이메일·비밀번호 입력 필드는 두지 않는다.
+
 | 요소 | 설명 |
 |---|---|
-| Email | 필수, 이메일 검증 |
-| Password | 필수 |
-| Login | 성공 시 Home |
-| Error Alert | 인증 실패 |
+| 서비스명·설명 | EchoMI Assist / 연구용 프로토타입 안내 |
+| Google 계정으로 로그인 | Firebase 팝업 → ID Token → `POST /auth/login` |
+| 진행 상태 | 로그인 처리 중 버튼 비활성화 |
+| Error Alert | 팝업 취소, 네트워크 오류, 백엔드 검증 실패 |
+| Disclaimer | 임상 사용 불가 고정 문구 |
+
+동작:
+- 이미 로그인된 상태로 진입하면 원래 가려던 경로(없으면 Home)로 리다이렉트한다.
+- 백엔드 검증이 실패하면 Firebase 로그인을 롤백(`signOut`)하여 반쪽 로그인 상태를 남기지 않는다.
 
 ## SCR-002 Home
 
@@ -30,7 +37,8 @@
 - Case title
 - View: A4C 기본, A2C Beta
 - drag & drop / browse
-- upload progress
+- upload progress (Firebase Storage 재개 가능 업로드 진행률)
+- 업로드 일시정지/재개/취소
 - video preview
 - filename, size, duration, FPS, resolution
 - notes
@@ -40,7 +48,8 @@
 - 확장자/MIME
 - 2GB 초과
 - codec 미지원
-- 업로드 실패
+- 업로드 실패 (네트워크 끊김 시 재개 안내)
+- Storage 권한 오류 (`storage/unauthorized`) → 재로그인 안내
 
 ## SCR-004 Quality Check
 
@@ -104,7 +113,8 @@ Stepper:
 표시:
 - progress
 - current step
-- segmentation model version
+- segmentation model version 및 NPU endpoint 별칭
+- NPU batch 진행률 (완료 batch / 전체 batch)
 - VLM provider / model / prompt version
 - 전송한 key frame 수, 지표 항목 수
 - 호출 시도 횟수(재시도 발생 시 노출)
@@ -113,7 +123,11 @@ Stepper:
 
 2초 polling, 완료 시 Results 이동
 
-VLM 호출 중에는 `외부 API 호출 중` 상태와 예상 소요시간을 안내한다.
+외부 의존 단계는 상태를 구분해 안내한다.
+- Segmentation: `NPU 서버 추론 중` + batch 진행률
+- Interpretation: `외부 VLM API 호출 중` + 예상 소요시간
+
+NPU 또는 VLM 재시도가 발생하면 `재시도 중 (n/3)`을 노출해 멈춘 것처럼 보이지 않게 한다.
 
 ## SCR-007 Results
 
@@ -180,14 +194,30 @@ AI Summary는 “MI-associated pattern”만 표현하고 진단 문구는 금�
 ## SCR-011 Admin Model Registry
 
 - Type(SEGMENTATION/VLM), Name, Version, Metrics, Active
-- SEGMENTATION: artifact URI, checksum
+- SEGMENTATION: NPU endpoint, batch size, timeout, 모델 식별자
 - VLM: provider, model id, prompt version, endpoint, 단가
 - 활성화 확인 modal
 - 한 type에 active 1개
+- 저장 시 endpoint 연결 테스트 버튼 (health 호출)
 
-## SCR-012 Admin VLM Usage
+## SCR-012 Admin Usage & Health
 
+외부 의존성 2종을 한 화면에서 본다.
+
+NPU:
+- 현재 health 상태 및 최근 확인 시각
+- 기간별 batch 호출 수, 성공/실패, 재시도율
+- 평균/p95 지연
+- 실패 사유 분포(TIMEOUT / CONNECTION_ERROR / SERVER_ERROR / INVALID_RESPONSE)
+
+VLM:
 - 기간별 호출 수, 성공/실패, 재시도율
 - 평균 지연, p95 지연
-- token 사용량, 추정 비용
+- token 사용량, 추정 비용, 일/월 상한 대비 소진율
 - 실패 사유 분포(TIMEOUT / RATE_LIMITED / SCHEMA_INVALID / FORBIDDEN_PHRASE / PROVIDER_ERROR)
+
+## SCR-013 Admin Users
+
+- uid, email, name, role, 가입일, 최근 로그인
+- role 변경 (RESEARCHER ↔ ADMIN), 확인 modal
+- 본인 role은 변경할 수 없다

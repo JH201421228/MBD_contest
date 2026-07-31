@@ -7,10 +7,12 @@ Base URL: `/api/v1`
 Header:
 
 ```http
-Authorization: Bearer <token>
+Authorization: Bearer <Firebase ID Token>
 X-Request-ID: optional
 Idempotency-Key: optional
 ```
+
+인증은 Firebase Auth ID Token으로만 수행한다. 서버는 토큰을 발급하지 않으며, 모든 보호된 엔드포인트에서 Admin SDK `verify_id_token`으로 검증한다. 토큰 갱신은 클라이언트 Firebase SDK가 담당한다.
 
 성공:
 
@@ -45,40 +47,77 @@ HTTP:
 - 422 검증
 - 429 제한
 - 500 서버
-- 502 외부 VLM provider 오류
-- 504 외부 VLM provider timeout
+- 502 외부 의존성(NPU/VLM) 오류
+- 503 외부 의존성 이용 불가
+- 504 외부 의존성 timeout
 
 주요 error code:
+- `INVALID_ID_TOKEN`
+- `TOKEN_EXPIRED`
 - `QUALITY_CHECK_FAILED`
 - `SEGMENTATION_FAILED`
+- `NPU_TIMEOUT`
+- `NPU_CONNECTION_ERROR`
+- `NPU_SERVER_ERROR`
+- `NPU_INVALID_RESPONSE`
+- `NPU_UNAVAILABLE`
 - `VLM_TIMEOUT`
 - `VLM_RATE_LIMITED`
 - `VLM_PROVIDER_ERROR`
 - `VLM_OUTPUT_SCHEMA_INVALID`
 - `VLM_OUTPUT_FORBIDDEN_PHRASE`
 - `INTERPRETATION_REQUIRED`
+- `STORAGE_OBJECT_NOT_FOUND`
+- `STORAGE_PATH_FORBIDDEN`
 
 ## Auth
 
+자체 토큰 발급이 없으므로 `/auth/refresh`, `/auth/logout` 엔드포인트를 두지 않는다. 로그아웃은 클라이언트에서 Firebase `signOut`으로 처리한다.
+
 ### POST `/auth/login`
 
-```json
-{"email":"researcher@example.com","password":"password"}
+Body 없음. Firebase ID Token을 Authorization 헤더로 전달한다.
+
+```http
+POST /api/v1/auth/login
+Authorization: Bearer <Firebase ID Token>
 ```
+
+Response 200:
 
 ```json
 {
   "data": {
-    "access_token": "...",
-    "refresh_token": "...",
-    "expires_in": 1800,
-    "user": {"id":"usr_01","email":"researcher@example.com","role":"RESEARCHER"}
+    "message": "Login successful",
+    "user": {
+      "uid": "firebase-uid-abc123",
+      "email": "researcher@example.com",
+      "name": "홍길동",
+      "picture": "https://lh3.googleusercontent.com/...",
+      "role": "RESEARCHER",
+      "is_new_user": false
+    }
   }
 }
 ```
 
-### POST `/auth/refresh`
-### POST `/auth/logout`
+최초 호출 시 uid 기준으로 사용자 레코드를 생성하고 `is_new_user=true`를 반환한다. 이후 호출은 email/name/picture를 최신 값으로 갱신한다.
+
+실패: 401 `INVALID_ID_TOKEN` 또는 `TOKEN_EXPIRED`
+
+### GET `/auth/me`
+
+```json
+{
+  "data": {
+    "uid": "firebase-uid-abc123",
+    "email": "researcher@example.com",
+    "name": "홍길동",
+    "picture": "https://...",
+    "role": "RESEARCHER"
+  }
+}
+```
 
 ## Cases
 
@@ -125,7 +164,9 @@ Soft delete
 
 ## Upload
 
-### POST `/cases/{case_id}/videos/upload-url`
+업로드는 브라우저가 Firebase Storage SDK로 직접 수행한다(재개 가능 업로드). 서버는 경로를 발급하고 완료를 검증한다.
+
+### POST `/cases/{case_id}/videos/upload-path`
 
 ```json
 {
@@ -135,27 +176,36 @@ Soft delete
 }
 ```
 
+Response 200:
+
 ```json
 {
   "data":{
-    "upload_url":"https://...",
-    "object_key":"cases/case_01/original/uuid.mp4",
-    "expires_in":900
+    "object_key":"users/firebase-uid-abc123/cases/case_01/original/uuid.mp4",
+    "bucket":"echomi-prod.firebasestorage.app",
+    "max_size_bytes":2147483648
   }
 }
 ```
+
+클라이언트는 이 `object_key`로 `uploadBytesResumable`을 호출한다. Storage Rules가 경로 선두의 uid와 `request.auth.uid` 일치를 강제하므로 별도 서명 URL이 필요 없다.
 
 ### POST `/cases/{case_id}/videos/complete`
 
 ```json
 {
-  "object_key":"cases/case_01/original/uuid.mp4",
+  "object_key":"users/firebase-uid-abc123/cases/case_01/original/uuid.mp4",
   "original_filename":"echo.mp4",
   "content_type":"video/mp4",
   "size_bytes":104857600,
   "checksum_sha256":"..."
 }
 ```
+
+서버 검증:
+- object_key가 요청자 uid 경로인지 → 아니면 403 `STORAGE_PATH_FORBIDDEN`
+- Admin SDK로 object 존재 확인 → 없으면 404 `STORAGE_OBJECT_NOT_FOUND`
+- 실제 크기·content type이 요청 값과 일치하는지 → 아니면 422
 
 Response 202:
 
@@ -164,6 +214,14 @@ Response 202:
 ```
 
 ### GET `/videos/{video_id}`
+
+### POST `/videos/{video_id}/download-url`
+
+Admin SDK signed URL을 발급한다.
+
+```json
+{"data":{"download_url":"https://storage.googleapis.com/...","expires_in":900}}
+```
 
 ## Quality
 
@@ -212,6 +270,8 @@ Response 202:
 
 Response 202.
 
+NPU 서버가 비정상이면 큐에 넣지 않고 503 `NPU_UNAVAILABLE`을 반환한다.
+
 ### GET `/segmentations/{id}`
 
 ```json
@@ -225,6 +285,13 @@ Response 202.
     "failed_frame_ratio":0.03,
     "temporal_consistency":0.89,
     "fallback_used":false,
+    "npu":{
+      "endpoint_alias":"lab-npu-01",
+      "total_batches":19,
+      "failed_batches":0,
+      "retried_batches":1,
+      "inference_time_ms":18400
+    },
     "lv_metrics":{
       "ed_frame_index":12,
       "es_frame_index":27,
@@ -326,7 +393,7 @@ Response 202:
 
 ### GET `/interpretations/{id}/raw` (ADMIN)
 
-VLM 원문 응답에 대한 presigned URL을 반환한다.
+VLM 원문 응답에 대한 signed URL을 반환한다.
 
 ```json
 {"data":{"download_url":"...","expires_in":900}}
@@ -372,7 +439,24 @@ VLM 원문 응답에 대한 presigned URL을 반환한다.
 
 job type: `METADATA`, `QUALITY`, `SEGMENTATION`, `INTERPRETATION`, `REPORT`
 
-step 예: `DECODE`, `MASK_INFERENCE`, `QUANTIFICATION`, `KEY_FRAME_SELECTION`, `VLM_REQUEST`, `VLM_VALIDATION`, `RENDER_PDF`
+step 예: `DECODE`, `NPU_INFERENCE`, `MASK_POSTPROCESS`, `QUANTIFICATION`, `KEY_FRAME_SELECTION`, `VLM_REQUEST`, `VLM_VALIDATION`, `RENDER_PDF`
+
+`NPU_INFERENCE` 단계에서는 batch 진행률을 함께 반환한다.
+
+```json
+{
+  "data":{
+    "id":"job_02",
+    "type":"SEGMENTATION",
+    "status":"RUNNING",
+    "progress":42,
+    "step":"NPU_INFERENCE",
+    "attempt":1,
+    "detail":{"completed_batches":8,"total_batches":19},
+    "error":null
+  }
+}
+```
 
 ### POST `/jobs/{id}/cancel`
 ### POST `/jobs/{id}/retry`
@@ -385,18 +469,22 @@ Query: `model_type=SEGMENTATION|VLM`
 
 ### POST `/admin/model-versions`
 
-SEGMENTATION:
+SEGMENTATION (NPU 서버 원격 추론):
 
 ```json
 {
   "model_type":"SEGMENTATION",
   "name":"lvseg",
   "version":"v1",
-  "artifact_uri":"s3://models/lvseg-v1.pt",
-  "checksum_sha256":"...",
-  "input_spec":{"shape":[1,3,256,256]}
+  "endpoint":"https://npu.lab.example.org/v1/segment",
+  "endpoint_alias":"lab-npu-01",
+  "remote_model_id":"lvseg-unet-v1",
+  "input_spec":{"shape":[1,3,256,256],"dtype":"float32","normalize":"imagenet"},
+  "request_params":{"batch_size":16,"timeout_seconds":30,"max_retries":3}
 }
 ```
+
+모델 가중치는 NPU 서버가 보유하므로 `artifact_uri`·`checksum_sha256`을 요구하지 않는다. 대신 NPU 서버가 응답 헤더로 반환하는 `model_id`/`model_revision`을 기록해 재현성을 확보한다.
 
 VLM:
 
@@ -413,9 +501,46 @@ VLM:
 }
 ```
 
-`model_type=VLM`은 `artifact_uri`·`checksum_sha256`를 요구하지 않는다.
+SEGMENTATION·VLM 모두 원격 추론이므로 모델 artifact를 등록하지 않는다.
 
 ### POST `/admin/model-versions/{id}/activate`
+
+## Admin Users
+
+### GET `/admin/users`
+
+Query: `role`, `q`, `page`, `size`
+
+### PATCH `/admin/users/{uid}/role`
+
+```json
+{"role":"ADMIN"}
+```
+
+본인 uid를 대상으로 하면 409 `CANNOT_CHANGE_OWN_ROLE`.
+
+## Admin NPU Health
+
+### GET `/admin/npu-usage`
+
+Query: `from`, `to`
+
+```json
+{
+  "data":{
+    "endpoint_alias":"lab-npu-01",
+    "healthy":true,
+    "checked_at":"2026-08-01T00:12:00Z",
+    "total_batches":2410,
+    "succeeded":2398,
+    "failed":12,
+    "retry_rate":0.02,
+    "avg_latency_ms":940,
+    "p95_latency_ms":2100,
+    "failure_breakdown":{"NPU_TIMEOUT":7,"NPU_CONNECTION_ERROR":4,"NPU_SERVER_ERROR":1}
+  }
+}
+```
 
 ## Admin VLM Usage
 
