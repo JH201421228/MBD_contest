@@ -1,33 +1,44 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useMatch } from "react-router-dom";
 
 import { useCurrentUser, useLogout } from "@/hooks/useAuth";
 import styles from "./MainLayout.module.css";
 
 /**
  * 03_SCREEN_SPEC 공통 영역
- * - Sidebar: Home, Upload, Quality, Segmentation, Interpretation, Results, Evidence, Reports, History
+ * - Sidebar: Home, Cases, Upload, 단계별 화면, History
  * - Header: 사용자 정보
  * - 상단 고정 경고 배너
  *
- * 각 단계 화면은 이후 스프린트에서 추가한다. 아직 구현되지 않은 항목은
- * disabled 상태로 두어 사이드바 구조만 먼저 고정한다.
+ * 단계 화면은 Case에 종속되므로, 현재 보고 있는 Case가 있을 때만 활성화된다.
  */
-const NAV_ITEMS = [
-    { to: "/home", label: "Home", ready: true },
-    { to: "/cases", label: "Cases", ready: true },
-    { to: "/upload", label: "Upload", ready: true },
-    { to: "/quality", label: "Quality", ready: false },
-    { to: "/segmentation", label: "Segmentation", ready: false },
-    { to: "/interpretation", label: "Interpretation", ready: false },
-    { to: "/results", label: "Results", ready: false },
-    { to: "/evidence", label: "Evidence", ready: false },
-    { to: "/reports", label: "Reports", ready: false },
-    { to: "/history", label: "History", ready: false },
+const GLOBAL_ITEMS = [
+    { to: "/home", label: "Home" },
+    { to: "/cases", label: "Cases" },
+    { to: "/upload", label: "Upload" },
+    { to: "/history", label: "History" },
+];
+
+const STAGE_ITEMS = [
+    { slug: "quality", label: "Quality" },
+    { slug: "segmentation", label: "Segmentation" },
+    { slug: "interpretation", label: "Interpretation" },
+    { slug: "results", label: "Results" },
+    { slug: "evidence", label: "Evidence" },
+    { slug: "report", label: "Report" },
 ];
 
 function MainLayout() {
     const { user } = useCurrentUser();
     const logoutMutation = useLogout();
+
+    // 현재 URL에서 Case를 읽어 단계 메뉴를 활성화한다.
+    // 두 훅 모두 무조건 호출해야 호출 순서가 매 렌더 동일하다.
+    const stageMatch = useMatch("/cases/:caseId/*");
+    const detailMatch = useMatch("/cases/:caseId");
+    const caseId = stageMatch?.params?.caseId ?? detailMatch?.params?.caseId;
+
+    const navClass = ({ isActive }) =>
+        isActive ? `${styles.navItem} ${styles.navItemActive}` : styles.navItem;
 
     return (
         <div className={styles.shell}>
@@ -38,37 +49,52 @@ function MainLayout() {
             <div className={styles.body}>
                 <aside className={styles.sidebar}>
                     <div className={styles.brand}>EchoMI Assist</div>
+
                     <nav className={styles.nav}>
-                        {NAV_ITEMS.map((item) =>
-                            item.ready ? (
-                                <NavLink
-                                    key={item.to}
-                                    to={item.to}
-                                    className={({ isActive }) =>
-                                        isActive ? `${styles.navItem} ${styles.navItemActive}` : styles.navItem
-                                    }
-                                >
-                                    {item.label}
-                                </NavLink>
-                            ) : (
-                                <span
-                                    key={item.to}
-                                    className={`${styles.navItem} ${styles.navItemDisabled}`}
-                                    aria-disabled="true"
-                                    title="준비 중입니다"
-                                >
-                                    {item.label}
-                                </span>
-                            )
-                        )}
+                        {GLOBAL_ITEMS.map((item) => (
+                            <NavLink key={item.to} to={item.to} className={navClass}>
+                                {item.label}
+                            </NavLink>
+                        ))}
                     </nav>
+
+                    <div className={styles.navSection}>
+                        <div className={styles.navSectionTitle}>분석 단계</div>
+                        <nav className={styles.nav}>
+                            {STAGE_ITEMS.map((item) =>
+                                caseId ? (
+                                    <NavLink
+                                        key={item.slug}
+                                        to={`/cases/${caseId}/${item.slug}`}
+                                        className={navClass}
+                                    >
+                                        {item.label}
+                                    </NavLink>
+                                ) : (
+                                    <span
+                                        key={item.slug}
+                                        className={`${styles.navItem} ${styles.navItemDisabled}`}
+                                        aria-disabled="true"
+                                        title="Case를 먼저 선택하세요"
+                                    >
+                                        {item.label}
+                                    </span>
+                                )
+                            )}
+                        </nav>
+                        {!caseId ? (
+                            <p className={styles.navHint}>Case를 선택하면 활성화됩니다.</p>
+                        ) : null}
+                    </div>
                 </aside>
 
                 <div className={styles.main}>
                     <header className={styles.header}>
                         <div className={styles.headerSpacer} />
                         <div className={styles.userArea}>
-                            {user?.email ? <span className={styles.userEmail}>{user.email}</span> : null}
+                            {user?.email ? (
+                                <span className={styles.userEmail}>{user.email}</span>
+                            ) : null}
                             <button
                                 type="button"
                                 className={styles.logoutButton}

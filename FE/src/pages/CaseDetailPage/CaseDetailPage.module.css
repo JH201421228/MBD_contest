@@ -18,6 +18,21 @@
     font-weight: 700;
 }
 
+.nextLink {
+    margin-left: auto;
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius-md);
+    background-color: var(--primary);
+    color: var(--text-inverse);
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.nextLink:hover {
+    background-color: var(--primary-hover);
+}
+
 .status {
     padding: 2px var(--space-3);
     border-radius: var(--radius-full);
