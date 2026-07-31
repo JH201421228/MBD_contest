@@ -15,7 +15,12 @@ from app.db.session import SessionLocal
 from app.models.case import Video
 from app.services import job as job_service
 from app.services import storage
-from app.services.video import MediaProbeError, extract_poster, probe
+from app.services.video import (
+    MediaProbeError,
+    extract_poster,
+    poster_content_type,
+    probe,
+)
 from app.worker import celery_app
 
 logger = get_logger(__name__)
@@ -69,14 +74,14 @@ def extract_metadata(self, video_id: str, job_id: str) -> dict:
             job_service.update_progress(db, job, 70, step=JobStep.GENERATE_PREVIEW.value)
 
             # poster 실패는 치명적이지 않다. metadata는 이미 확보했으므로 계속 진행한다.
-            poster_path = os.path.join(workdir, "poster.jpg")
+            poster_path = os.path.join(workdir, "poster")
             try:
                 extract_poster(local_path, poster_path)
                 preview_key = storage.build_preview_key(
                     video.case.owner_uid, video.case_id, video.id
                 )
                 with open(poster_path, "rb") as fh:
-                    storage.upload_bytes(preview_key, fh.read(), "image/jpeg")
+                    storage.upload_bytes(preview_key, fh.read(), poster_content_type())
                 video.preview_object_key = preview_key
                 db.commit()
             except Exception as exc:

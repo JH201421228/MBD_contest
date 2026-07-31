@@ -35,6 +35,16 @@
     color: var(--text-muted);
 }
 
+.devBadge {
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
+    background-color: var(--primary-subtle);
+    color: var(--primary);
+    font-size: 12px;
+    font-weight: 600;
+}
+
 .loginButton {
     margin-top: var(--space-2);
     padding: var(--space-3) var(--space-4);

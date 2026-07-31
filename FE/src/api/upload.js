@@ -1,7 +1,8 @@
 import { ref, uploadBytesResumable } from "firebase/storage";
 
-import apiClient from "./client";
 import { storage } from "@/firebase";
+import { IS_DEV_AUTH } from "@/utils/getEnv";
+import apiClient from "./client";
 
 /**
  * 서버에서 Firebase Storage 업로드 경로를 발급받는다.
@@ -17,14 +18,52 @@ export const requestUploadPath = async (caseId, file) => {
 };
 
 /**
+ * dev 모드 업로드: 백엔드의 /api/dev/storage로 직접 PUT 한다.
+ * Firebase SDK가 없으므로 axios의 업로드 진행률 이벤트를 사용한다.
+ */
+const startDevUpload = ({ objectKey, file, onProgress }) => {
+    const controller = new AbortController();
+
+    const promise = apiClient
+        .put(`/api/dev/storage/${objectKey}`, file, {
+            headers: { "Content-Type": file.type },
+            signal: controller.signal,
+            onUploadProgress: (event) => {
+                if (!onProgress) return;
+                const total = event.total ?? file.size;
+                onProgress({
+                    percent: total ? Math.round((event.loaded / total) * 100) : 0,
+                    transferred: event.loaded,
+                    total,
+                    state: "running",
+                });
+            },
+        })
+        .then(() => undefined);
+
+    return {
+        promise,
+        task: {
+            cancel: () => controller.abort(),
+            pause: () => false,
+            resume: () => false,
+        },
+    };
+};
+
+/**
  * Firebase Storage 재개 가능 업로드.
  *
  * 2GB급 파일은 단일 PUT으로 올리면 중간에 끊길 때 처음부터 다시 올려야 하므로
  * SDK의 resumable upload를 사용한다.
  *
- * @returns {{ promise: Promise<void>, task: import("firebase/storage").UploadTask }}
+ * @returns {{ promise: Promise<void>, task: object }}
  */
 export const startResumableUpload = ({ objectKey, file, onProgress }) => {
+    if (IS_DEV_AUTH) {
+        return startDevUpload({ objectKey, file, onProgress });
+    }
+
     const storageRef = ref(storage, objectKey);
     const task = uploadBytesResumable(storageRef, file, { contentType: file.type });
 
