@@ -1,7 +1,10 @@
 openapi: 3.0.3
 info:
   title: EchoMI Assist API
-  version: 0.1.0
+  version: 0.2.0
+  description: >-
+    A4C 심장초음파 분석 API. 자체 추론은 2D LV segmentation과 정량화까지이며,
+    risk 판단과 소견 서술은 외부 VLM API 호출로 생성한다.
 servers:
   - url: /api/v1
 security:
@@ -43,6 +46,16 @@ paths:
       parameters: [{$ref: '#/components/parameters/CaseId'}]
       responses:
         '204': {description: Deleted}
+  /cases/{case_id}/reanalyze:
+    post:
+      summary: Reanalyze case
+      parameters: [{$ref: '#/components/parameters/CaseId'}]
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReanalyzeRequest'}
+      responses:
+        '202': {description: Accepted}
   /cases/{case_id}/videos/upload-url:
     post:
       summary: Create presigned upload URL
@@ -79,7 +92,7 @@ paths:
         '200': {description: OK}
   /cases/{case_id}/segmentations:
     post:
-      summary: Start segmentation
+      summary: Start segmentation and LV quantification
       parameters: [{$ref: '#/components/parameters/CaseId'}]
       requestBody:
         content:
@@ -89,36 +102,44 @@ paths:
         '202': {description: Accepted}
   /segmentations/{id}:
     get:
-      summary: Get segmentation
+      summary: Get segmentation with LV metrics and key frames
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses:
         '200': {description: OK}
-  /cases/{case_id}/analyses:
+  /cases/{case_id}/interpretations:
     post:
-      summary: Start MI risk analysis
+      summary: Request VLM interpretation (external API call)
       parameters: [{$ref: '#/components/parameters/CaseId'}]
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/AnalysisRequest'}
+            schema: {$ref: '#/components/schemas/InterpretationRequest'}
       responses:
         '202': {description: Accepted}
-  /analyses/{id}:
+        '429': {description: VLM rate limit or cost cap exceeded}
+  /interpretations/{id}:
     get:
-      summary: Get analysis
+      summary: Get interpretation
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Interpretation'}
+        '502': {description: External VLM provider error}
+        '504': {description: External VLM provider timeout}
+  /interpretations/{id}/raw:
+    get:
+      summary: Get presigned URL for the raw VLM response (ADMIN only)
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses:
         '200': {description: OK}
-  /analyses/{id}/explainability:
-    post:
-      summary: Generate Grad-CAM
-      parameters: [{$ref: '#/components/parameters/Id'}]
-      responses:
-        '202': {description: Accepted}
+        '403': {description: Forbidden}
   /cases/{case_id}/reports:
     post:
-      summary: Generate report
+      summary: Render report from a stored interpretation (no VLM call)
       parameters: [{$ref: '#/components/parameters/CaseId'}]
       requestBody:
         content:
@@ -126,10 +147,48 @@ paths:
             schema: {$ref: '#/components/schemas/ReportRequest'}
       responses:
         '202': {description: Accepted}
+        '409': {description: INTERPRETATION_REQUIRED}
   /jobs/{id}:
     get:
       summary: Job status
       parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200': {description: OK}
+  /model-versions:
+    get:
+      summary: List model versions
+      parameters:
+        - in: query
+          name: model_type
+          schema: {type: string, enum: [SEGMENTATION, VLM]}
+      responses:
+        '200': {description: OK}
+  /admin/model-versions:
+    post:
+      summary: Register a model version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/SegmentationModelVersionCreate'
+                - $ref: '#/components/schemas/VlmModelVersionCreate'
+      responses:
+        '201': {description: Created}
+  /admin/model-versions/{id}/activate:
+    post:
+      summary: Activate a model version
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200': {description: OK}
+  /admin/vlm-usage:
+    get:
+      summary: VLM usage and cost summary
+      parameters:
+        - {in: query, name: from, schema: {type: string, format: date}}
+        - {in: query, name: to, schema: {type: string, format: date}}
+        - {in: query, name: group_by, schema: {type: string, enum: [day, model]}}
       responses:
         '200': {description: OK}
 components:
@@ -163,6 +222,12 @@ components:
         title: {type: string, maxLength: 200}
         view_type: {type: string, enum: [A4C, A2C]}
         notes: {type: string, maxLength: 2000}
+    ReanalyzeRequest:
+      type: object
+      properties:
+        segmentation_model_version_id: {type: string}
+        vlm_model_version_id: {type: string}
+        reuse_segmentation: {type: boolean, default: true}
     UploadUrlRequest:
       type: object
       required: [filename, content_type, size_bytes]
@@ -184,18 +249,144 @@ components:
       properties:
         model_version_id: {type: string}
         strategy: {type: string, enum: [FULL_MASK, ROI_FALLBACK]}
-    AnalysisRequest:
+    LvMetrics:
+      type: object
+      properties:
+        ed_frame_index: {type: integer, nullable: true}
+        es_frame_index: {type: integer, nullable: true}
+        cycle_count: {type: integer, nullable: true}
+        heart_rate_bpm: {type: number, nullable: true}
+        ef_proxy:
+          type: number
+          nullable: true
+          description: Area-based approximation. Not a clinical ejection fraction.
+        phase_detection_failed: {type: boolean, default: false}
+        area_curve:
+          type: array
+          items: {type: number}
+        sectors:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+                enum:
+                  [basal_septal, mid_septal, apical_septal,
+                   basal_lateral, mid_lateral, apical_lateral]
+              fractional_shortening: {type: number, nullable: true}
+              hypokinetic_candidate: {type: boolean}
+    KeyFrame:
+      type: object
+      properties:
+        id: {type: string, example: kf_es}
+        frame_index: {type: integer}
+        role: {type: string, enum: [ED, ES, EXTRA]}
+        original_url: {type: string}
+        overlay_url: {type: string}
+        masked: {type: boolean, description: Burn-in text masking applied}
+    InterpretationRequest:
       type: object
       required: [segmentation_id]
       properties:
         segmentation_id: {type: string}
-        model_version_id: {type: string}
-        clip_length: {type: integer, default: 32}
-        stride: {type: integer, default: 16}
-        aggregation_method:
-          {type: string, enum: [MEAN, MEDIAN, MAX, TOP_K_MEAN], default: MEAN}
+        model_version_id:
+          type: string
+          description: VLM model version. Defaults to the active VLM version.
+        language: {type: string, default: ko-KR}
+    Interpretation:
+      type: object
+      properties:
+        id: {type: string}
+        status: {type: string, enum: [QUEUED, RUNNING, SUCCEEDED, FAILED]}
+        segmentation_id: {type: string}
+        risk_level:
+          type: string
+          nullable: true
+          enum: [LOW, INTERMEDIATE, HIGH]
+        confidence:
+          type: string
+          nullable: true
+          enum: [LOW, MEDIUM, HIGH]
+        insufficient_evidence: {type: boolean, default: false}
+        metric_mismatch: {type: boolean, default: false}
+        summary: {type: string, nullable: true}
+        findings:
+          type: array
+          items:
+            type: object
+            required: [region, observation, severity]
+            properties:
+              region: {type: string}
+              observation: {type: string}
+              severity: {type: string, enum: [NORMAL, BORDERLINE, ABNORMAL]}
+        evidence:
+          type: array
+          items:
+            type: object
+            required: [claim, source, reference]
+            properties:
+              claim: {type: string}
+              source: {type: string, enum: [METRIC, KEY_FRAME]}
+              reference:
+                type: string
+                description: Metric key or key frame id present in the request payload.
+        limitations:
+          type: array
+          items: {type: string}
+        key_frames:
+          type: array
+          items: {$ref: '#/components/schemas/KeyFrame'}
+        provider: {type: string}
+        vlm_model: {type: string}
+        prompt_version: {type: string}
+        attempt_count: {type: integer}
+        latency_ms: {type: integer}
+        usage:
+          type: object
+          properties:
+            input_tokens: {type: integer}
+            output_tokens: {type: integer}
+            estimated_cost_usd: {type: number}
+        disclaimer: {type: string}
+    SegmentationModelVersionCreate:
+      type: object
+      required: [model_type, name, version, artifact_uri, checksum_sha256, input_spec]
+      properties:
+        model_type: {type: string, enum: [SEGMENTATION]}
+        name: {type: string}
+        version: {type: string}
+        artifact_uri: {type: string}
+        checksum_sha256: {type: string}
+        framework: {type: string, default: PYTORCH}
+        input_spec: {type: object}
+        metrics: {type: object}
+    VlmModelVersionCreate:
+      type: object
+      required: [model_type, name, version, provider, endpoint, prompt_version]
+      properties:
+        model_type: {type: string, enum: [VLM]}
+        name: {type: string, example: claude-opus-5}
+        version: {type: string, example: echomi-a4c-v3}
+        provider: {type: string, example: anthropic}
+        endpoint: {type: string, format: uri}
+        prompt_version: {type: string}
+        request_params:
+          type: object
+          properties:
+            temperature: {type: number, default: 0}
+            max_output_tokens: {type: integer, default: 1500}
+            timeout_seconds: {type: integer, default: 60}
+        pricing:
+          type: object
+          properties:
+            input_per_1k_usd: {type: number}
+            output_per_1k_usd: {type: number}
     ReportRequest:
       type: object
       properties:
+        interpretation_id:
+          type: string
+          description: Defaults to the latest succeeded interpretation of the case.
         format: {type: string, enum: [PDF, HTML], default: PDF}
         language: {type: string, default: ko-KR}
