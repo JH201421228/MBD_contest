@@ -1,14 +1,19 @@
+import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.v1 import api_router
 from app.core.config import CORS_ORIGINS
 from app.core.deps import get_db
-from app.core.logging import setup_logging, get_logger
+from app.core.errors import AppError
+from app.core.logging import get_logger, setup_logging
 
 # 로깅 설정
 setup_logging(
@@ -53,23 +58,104 @@ app.add_middleware(
 app.include_router(api_router)
 
 
-# 요청 로깅 미들웨어
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
-    logger.info(f"Request: {request.method} {request.url.path}")
+    request_id = request.headers.get("X-Request-ID") or f"req_{uuid.uuid4().hex[:16]}"
+    request.state.request_id = request_id
+
+    logger.info("Request: %s %s [%s]", request.method, request.url.path, request_id)
     response = await call_next(request)
-    logger.info(f"Response: {request.method} {request.url.path} - Status: {response.status_code}")
+    response.headers["X-Request-ID"] = request_id
+    logger.info(
+        "Response: %s %s - Status: %s [%s]",
+        request.method,
+        request.url.path,
+        response.status_code,
+        request_id,
+    )
     return response
 
 
-@app.get("/health")
-def health_check():
+def _error_body(request: Request, code: str, message: str, details: list | None = None) -> dict:
     return {
-        "status": "ok",
+        "error": {"code": code, "message": message, "details": details or []},
+        "request_id": getattr(request.state, "request_id", ""),
     }
 
 
-@app.get("/health/db")
+@app.exception_handler(AppError)
+async def app_error_handler(request: Request, exc: AppError):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=_error_body(request, exc.code, exc.message, exc.details),
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    code = {
+        401: "UNAUTHORIZED",
+        403: "FORBIDDEN",
+        404: "NOT_FOUND",
+        405: "METHOD_NOT_ALLOWED",
+        409: "CONFLICT",
+        413: "FILE_TOO_LARGE",
+        429: "RATE_LIMITED",
+    }.get(exc.status_code, "HTTP_ERROR")
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=_error_body(request, code, str(exc.detail)),
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    return JSONResponse(
+        status_code=422,
+        content=_error_body(
+            request,
+            "VALIDATION_ERROR",
+            "Request validation failed.",
+            # 내부 예외 객체가 새어나가지 않도록 문자열로 변환한다.
+            [
+                {"loc": list(err.get("loc", [])), "msg": err.get("msg", "")}
+                for err in exc.errors()
+            ],
+        ),
+    )
+
+
+@app.get("/health/live", tags=["Health"])
+@app.get("/health", tags=["Health"])
+def health_check():
+    return {"status": "ok"}
+
+
+@app.get("/health/db", tags=["Health"])
 def health_db(db: Session = Depends(get_db)):
     db.execute(text("SELECT 1"))
     return {"status": "ok", "db": "ok"}
+
+
+@app.get("/health/npu", tags=["Health"])
+def health_npu():
+    from app.services.health import npu_health
+
+    result = npu_health()
+    return {
+        "status": "ok" if result.healthy else "unavailable",
+        "endpoint_alias": result.label,
+        "detail": result.detail,
+    }
+
+
+@app.get("/health/vlm", tags=["Health"])
+def health_vlm():
+    from app.services.health import vlm_health
+
+    result = vlm_health()
+    return {
+        "status": "ok" if result.healthy else "unavailable",
+        "provider": result.label,
+        "detail": result.detail,
+    }

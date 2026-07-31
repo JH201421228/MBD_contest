@@ -1,0 +1,99 @@
+"""FE와 값을 공유하는 enum 정의.
+
+FE의 `src/constants/enums.js`와 문자열 값이 일치해야 한다.
+값이 어긋나면 테스트(test_enums.py)가 실패한다.
+"""
+
+from enum import StrEnum
+
+
+class UserRole(StrEnum):
+    RESEARCHER = "RESEARCHER"
+    ADMIN = "ADMIN"
+
+
+class ViewType(StrEnum):
+    A4C = "A4C"
+    A2C = "A2C"
+
+
+class CaseStatus(StrEnum):
+    DRAFT = "DRAFT"
+    UPLOADED = "UPLOADED"
+    QUALITY_CHECKING = "QUALITY_CHECKING"
+    QUALITY_FAILED = "QUALITY_FAILED"
+    QUALITY_PASSED = "QUALITY_PASSED"
+    SEGMENTING = "SEGMENTING"
+    SEGMENTATION_FAILED = "SEGMENTATION_FAILED"
+    SEGMENTED = "SEGMENTED"
+    INTERPRETING = "INTERPRETING"
+    INTERPRETATION_FAILED = "INTERPRETATION_FAILED"
+    INTERPRETED = "INTERPRETED"
+    REPORTING = "REPORTING"
+    REPORT_FAILED = "REPORT_FAILED"
+    REPORT_READY = "REPORT_READY"
+
+
+class UploadStatus(StrEnum):
+    PENDING = "PENDING"
+    UPLOADED = "UPLOADED"
+    METADATA_PENDING = "METADATA_PENDING"
+    READY = "READY"
+    FAILED = "FAILED"
+
+
+class JobType(StrEnum):
+    METADATA = "METADATA"
+    QUALITY = "QUALITY"
+    SEGMENTATION = "SEGMENTATION"
+    INTERPRETATION = "INTERPRETATION"
+    REPORT = "REPORT"
+
+
+class JobStatus(StrEnum):
+    QUEUED = "QUEUED"
+    RUNNING = "RUNNING"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+
+
+class JobStep(StrEnum):
+    DECODE = "DECODE"
+    EXTRACT_METADATA = "EXTRACT_METADATA"
+    GENERATE_PREVIEW = "GENERATE_PREVIEW"
+    NPU_INFERENCE = "NPU_INFERENCE"
+    MASK_POSTPROCESS = "MASK_POSTPROCESS"
+    QUANTIFICATION = "QUANTIFICATION"
+    KEY_FRAME_SELECTION = "KEY_FRAME_SELECTION"
+    VLM_REQUEST = "VLM_REQUEST"
+    VLM_VALIDATION = "VLM_VALIDATION"
+    RENDER_PDF = "RENDER_PDF"
+
+
+class RiskLevel(StrEnum):
+    LOW = "LOW"
+    INTERMEDIATE = "INTERMEDIATE"
+    HIGH = "HIGH"
+
+
+class VlmConfidence(StrEnum):
+    LOW = "LOW"
+    MEDIUM = "MEDIUM"
+    HIGH = "HIGH"
+
+
+class FindingSeverity(StrEnum):
+    NORMAL = "NORMAL"
+    BORDERLINE = "BORDERLINE"
+    ABNORMAL = "ABNORMAL"
+
+
+class EvidenceSource(StrEnum):
+    METRIC = "METRIC"
+    KEY_FRAME = "KEY_FRAME"
+
+
+class ModelType(StrEnum):
+    SEGMENTATION = "SEGMENTATION"
+    VLM = "VLM"
