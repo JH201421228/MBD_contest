@@ -23,6 +23,42 @@
     color: var(--text-muted);
 }
 
+.headerActions {
+    display: flex;
+    gap: var(--space-3);
+    margin-top: var(--space-2);
+    flex-wrap: wrap;
+}
+
+.primaryLink {
+    padding: var(--space-3) var(--space-5);
+    border-radius: var(--radius-md);
+    background-color: var(--primary);
+    color: var(--text-inverse);
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.primaryLink:hover {
+    background-color: var(--primary-hover);
+}
+
+.secondaryLink {
+    padding: var(--space-3) var(--space-5);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background-color: var(--bg);
+    color: var(--text-muted);
+    font-size: 14px;
+    text-decoration: none;
+}
+
+.secondaryLink:hover {
+    background-color: var(--bg-subtle);
+    color: var(--text);
+}
+
 .section {
     display: flex;
     flex-direction: column;

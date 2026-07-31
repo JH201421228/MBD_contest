@@ -1,3 +1,5 @@
+import { Link } from "react-router-dom";
+
 import styles from "./HomePage.module.css";
 
 /**
@@ -22,6 +24,14 @@ function HomePage() {
                 <p className={styles.subtitle}>
                     A4C 심장초음파 cine video를 업로드하면 품질 검사부터 리포트까지 자동으로 진행됩니다.
                 </p>
+                <div className={styles.headerActions}>
+                    <Link to="/upload" className={styles.primaryLink}>
+                        새 분석 시작
+                    </Link>
+                    <Link to="/cases" className={styles.secondaryLink}>
+                        Case 목록
+                    </Link>
+                </div>
             </header>
 
             <section className={styles.section}>

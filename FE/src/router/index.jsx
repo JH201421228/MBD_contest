@@ -2,9 +2,12 @@ import { createBrowserRouter, Navigate } from "react-router-dom";
 
 import MainLayout from "@/components/Layout/MainLayout";
 import ProtectedRoute from "@/components/ProtectedRoute/ProtectedRoute";
+import CaseDetailPage from "@/pages/CaseDetailPage/CaseDetailPage";
+import CaseListPage from "@/pages/CaseListPage/CaseListPage";
 import HomePage from "@/pages/HomePage/HomePage";
 import LoginPage from "@/pages/LoginPage/LoginPage";
 import NotFoundPage from "@/pages/NotFoundPage/NotFoundPage";
+import UploadPage from "@/pages/UploadPage/UploadPage";
 
 const router = createBrowserRouter([
     {
@@ -22,10 +25,10 @@ const router = createBrowserRouter([
             {
                 element: <MainLayout />,
                 children: [
-                    {
-                        path: "/home",
-                        element: <HomePage />,
-                    },
+                    { path: "/home", element: <HomePage /> },
+                    { path: "/upload", element: <UploadPage /> },
+                    { path: "/cases", element: <CaseListPage /> },
+                    { path: "/cases/:caseId", element: <CaseDetailPage /> },
                 ],
             },
         ],

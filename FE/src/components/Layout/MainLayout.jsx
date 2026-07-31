@@ -14,7 +14,8 @@ import styles from "./MainLayout.module.css";
  */
 const NAV_ITEMS = [
     { to: "/home", label: "Home", ready: true },
-    { to: "/upload", label: "Upload", ready: false },
+    { to: "/cases", label: "Cases", ready: true },
+    { to: "/upload", label: "Upload", ready: true },
     { to: "/quality", label: "Quality", ready: false },
     { to: "/segmentation", label: "Segmentation", ready: false },
     { to: "/interpretation", label: "Interpretation", ready: false },
