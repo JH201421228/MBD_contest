@@ -1,7 +1,9 @@
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 
 import LoadingSpinner from "@/components/LoadingSpinner/LoadingSpinner";
+import StageNav from "@/components/StageNav/StageNav";
 import { useCase } from "@/hooks/useCases";
+import { useCasePipeline } from "@/hooks/usePipeline";
 import {
     formatBytes,
     formatDateTime,
@@ -14,6 +16,7 @@ import styles from "./CaseDetailPage.module.css";
 function CaseDetailPage() {
     const { caseId } = useParams();
     const { data, isLoading, isError, error } = useCase(caseId);
+    const { data: pipeline } = useCasePipeline(caseId);
 
     if (isLoading) {
         return <LoadingSpinner fullscreen label="Case를 불러오는 중입니다..." />;
@@ -31,9 +34,14 @@ function CaseDetailPage() {
 
     return (
         <div className={styles.page}>
+            <StageNav caseId={caseId} pipeline={pipeline} />
+
             <header className={styles.header}>
                 <h1 className={styles.title}>{data.title}</h1>
                 <span className={styles.status}>{data.status}</span>
+                <Link to={`/cases/${caseId}/quality`} className={styles.nextLink}>
+                    다음 단계 →
+                </Link>
             </header>
 
             <section className={styles.card}>

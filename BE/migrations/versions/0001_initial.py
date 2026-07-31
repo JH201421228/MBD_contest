@@ -1,4 +1,4 @@
-"""initial schema: users, cases, videos, jobs, audit_logs
+﻿"""initial schema: users, cases, videos, jobs, audit_logs
 
 Revision ID: 0001
 Revises:
@@ -10,6 +10,9 @@ from typing import Sequence, Union
 
 import sqlalchemy as sa
 from alembic import op
+
+# SQLite는 INTEGER PRIMARY KEY만 autoincrement 한다.
+AUTO_BIGINT = sa.BigInteger().with_variant(sa.Integer, "sqlite")
 
 revision: str = "0001"
 down_revision: Union[str, None] = None
@@ -101,7 +104,7 @@ def upgrade() -> None:
 
     op.create_table(
         "audit_logs",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
+        sa.Column("id", AUTO_BIGINT, primary_key=True, autoincrement=True),
         sa.Column("user_uid", sa.String(128), sa.ForeignKey("users.uid"), nullable=True),
         sa.Column("action", sa.String(80), nullable=False),
         sa.Column("resource_type", sa.String(50), nullable=False),

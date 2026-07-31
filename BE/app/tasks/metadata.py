@@ -1,4 +1,4 @@
-"""업로드된 영상의 metadata 추출 및 poster 생성.
+﻿"""업로드된 영상의 metadata 추출 및 poster 생성.
 
 Cloudtype 컨테이너의 파일시스템은 휘발성이므로 임시 디렉터리에서 작업하고
 결과물은 Firebase Storage에 올린다.

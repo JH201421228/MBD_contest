@@ -1,7 +1,19 @@
-from sqlalchemy import BigInteger, Column, DateTime, ForeignKey, Index, JSON, String
+from sqlalchemy import (
+    BigInteger,
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    JSON,
+    String,
+)
 from sqlalchemy.sql import func
 
 from app.db.base import Base
+
+# SQLite는 INTEGER PRIMARY KEY만 autoincrement 한다.
+AutoBigInt = BigInteger().with_variant(Integer, "sqlite")
 
 
 class AuditLog(Base):
@@ -9,7 +21,7 @@ class AuditLog(Base):
 
     __tablename__ = "audit_logs"
 
-    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    id = Column(AutoBigInt, primary_key=True, autoincrement=True)
     user_uid = Column(String(128), ForeignKey("users.uid"), nullable=True)
     action = Column(String(80), nullable=False)
     resource_type = Column(String(50), nullable=False)
