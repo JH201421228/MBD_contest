@@ -215,3 +215,6 @@ pip-selfcheck.json
 ### Local dev artifacts
 BE/var/
 *.env.firebase.backup
+
+### 프론트엔드는 별도 레포(JH201421228/EchoMI-FE)로 분리됨
+FE/
